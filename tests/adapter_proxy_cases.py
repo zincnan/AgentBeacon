@@ -1,4 +1,4 @@
-"""Proxy routing regressions shared by the two independently shipped adapters."""
+"""Proxy routing regressions shared by independently shipped adapters."""
 
 import json
 import os
@@ -28,6 +28,9 @@ class RecordingEndpoint(BaseHTTPRequestHandler):
 
 
 class ProxyRoutingCases:
+    def hook_payload(self):
+        return {"session_id": "proxy-routing-test", "hook_event_name": "PreToolUse"}
+
     def test_hook_routes_receiver_and_proxy(self):
         servers = []
         for _ in range(2):
@@ -74,10 +77,7 @@ class ProxyRoutingCases:
                         "TMPDIR": tmp,
                     })
                     env.update(bypass)
-                    payload = json.dumps({
-                        "session_id": "proxy-routing-test",
-                        "hook_event_name": "PreToolUse",
-                    })
+                    payload = json.dumps(self.hook_payload())
                     result = subprocess.run(
                         [sys.executable, self.hook], input=payload, text=True,
                         capture_output=True, env=env, timeout=10)

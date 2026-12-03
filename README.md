@@ -89,6 +89,7 @@ AgentBeacon 为每个 Agent 会话在屏幕右上角提供一个独立的**拟�
 - 🔌 **主流 Coding Agent 开箱即用**：
   - **Claude Code**：内置官方 Hooks / Plugin 架构深度适配，完整覆盖权限请求与生命周期。
   - **Codex CLI**：一键安装 Codex 扩展插件，精确监听 ToolUse 与 Approval 事件。
+  - **Antigravity CLI**：独立插件上报运行、完成和失败，支持 `ask_question` 等待回答提示；普通权限审批暂不可观测。
   - **通用极简协议**：仅需一个 HTTP POST 请求，30 秒集成任意脚本、Aider、AutoGPT 或私有 Agent。
 - 🛡️ **健壮解耦的工程架构**：
   - Windows Receiver 与 Indicator 进程彻底隔离（通过 Named Pipe 传输快照），UI 渲染崩溃不影响状态接收。
@@ -144,7 +145,19 @@ codex plugin add agentbeacon-codex@agentbeacon
 ```
 > *注：首次安装后进入 `codex` 执行 `/hooks`，将 AgentBeacon 标记为信任即可。*
 
-#### 方式 3：任意自定义 Agent / 脚本（1 行 cURL 接入）
+#### 方式 3：Antigravity CLI 接入
+
+需要 `python3`（Python 3.10+），在仓库根目录执行：
+
+```bash
+agy plugin validate --strict ./plugins/antigravity
+agy plugin install ./plugins/antigravity
+```
+
+共用 `~/.agentbeacon.json` 的 Receiver 地址和 token。安装后重启 `agy`，用 `/hooks` 检查加载情况。
+详细状态映射、代理配置及权限等待限制见 [Antigravity 适配文档](docs/adapter-antigravity.md)。
+
+#### 方式 4：任意自定义 Agent / 脚本（1 行 cURL 接入）
 
 无论是 Python 脚本、Bash 自动化、还是自定义 Agent，只要能发送 HTTP POST 即可极速接入：
 

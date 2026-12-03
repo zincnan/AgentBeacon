@@ -144,7 +144,22 @@ codex plugin add agentbeacon-codex@agentbeacon
 ```
 > *Note: Open `codex` and run `/hooks` to trust the AgentBeacon entries upon first install.*
 
-#### Method 3: Any Custom Agent or Script (1 cURL Request)
+#### Method 3: Antigravity CLI
+
+Requires `python3` (Python 3.10+). From the repository root:
+
+```bash
+agy plugin validate --strict ./plugins/antigravity
+agy plugin install ./plugins/antigravity
+```
+
+Uses the same Receiver URL and token in `~/.agentbeacon.json`. Restart `agy`
+after installation and inspect `/hooks`. Supports running, completion, failure,
+and `ask_question` input prompts; ordinary permission approval prompts are not
+observable through the currently documented hooks. See the
+[plugin guide](plugins/antigravity/README.md) for configuration and limitations.
+
+#### Method 4: Any Custom Agent or Script (1 cURL Request)
 
 Any tool that can send an HTTP POST can report status directly:
 

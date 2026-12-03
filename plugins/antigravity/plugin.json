@@ -1,0 +1,9 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agentbeacon-antigravity",
+  "displayName": "AgentBeacon",
+  "version": "0.1.0",
+  "description": "Report Antigravity CLI conversation status to an AgentBeacon Receiver.",
+  "author": { "name": "zinc" },
+  "license": "Apache-2.0"
+}
