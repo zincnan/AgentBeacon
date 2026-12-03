@@ -146,18 +146,38 @@ codex plugin add agentbeacon-codex@agentbeacon
 
 #### Method 3: Antigravity CLI
 
-Requires `python3` (Python 3.10+). From the repository root:
+**First installation:**
+
+1. Work on the computer running Antigravity. The Windows Receiver and Indicator must already be running.
+2. Open a terminal in your downloaded **AgentBeacon folder**, where `README.md` and `plugins` are visible. Enter the commands below in that terminal, **not in the `agy` chat**. Check that `agy --version` and `python3 --version` work; Python must be 3.10+.
+3. Set the Windows Receiver URL and token in `~/.agentbeacon.json` on this computer. Reuse your existing Codex / Claude Code configuration if present. See the [step-by-step plugin guide](plugins/antigravity/README.md#first-installation) if you have not configured it yet.
+4. Run in that terminal:
 
 ```bash
-agy plugin validate --strict ./plugins/antigravity
-agy plugin install ./plugins/antigravity
+agy plugin validate --strict ./plugins/antigravity &&
+agy plugin install ./plugins/antigravity &&
+agy plugin list
 ```
 
-Uses the same Receiver URL and token in `~/.agentbeacon.json`. Restart `agy`
-after installation and inspect `/hooks`. Supports running, completion, failure,
-and `ask_question` input prompts; ordinary permission approval prompts are not
-observable through the currently documented hooks. See the
-[plugin guide](plugins/antigravity/README.md) for configuration and limitations.
+5. The list should contain `agentbeacon-antigravity`. Exit any old Antigravity session and launch `agy` again from the terminal. **Inside the `agy` chat, enter `/hooks`** and check that `agentbeacon` is loaded. Send a normal task: the lamp should turn blue while working and green after completion.
+
+**Updating later:**
+
+Exit the old `agy` session and run the following in a terminal in the same AgentBeacon folder.
+**`git pull` alone does not update the installed plugin.** These commands validate the new files, then remove the old plugin and install the new copy:
+
+```bash
+git pull --ff-only &&
+agy plugin validate --strict ./plugins/antigravity &&
+agy plugin uninstall agentbeacon-antigravity &&
+agy plugin install ./plugins/antigravity &&
+agy plugin list
+```
+
+Launch `agy` again and inspect `/hooks`. Your `~/.agentbeacon.json` is preserved; no Windows reinstall is needed.
+If the plugin is not installed yet, use the first-installation commands instead. For other errors, see [troubleshooting](plugins/antigravity/README.md#troubleshooting).
+
+Yellow covers `ask_question` input prompts; ordinary permission approval prompts cannot currently be detected reliably. See the [plugin guide](plugins/antigravity/README.md) for state mapping, proxy configuration, and limitations.
 
 #### Method 4: Any Custom Agent or Script (1 cURL Request)
 

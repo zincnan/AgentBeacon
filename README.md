@@ -147,15 +147,39 @@ codex plugin add agentbeacon-codex@agentbeacon
 
 #### 方式 3：Antigravity CLI 接入
 
-需要 `python3`（Python 3.10+），在仓库根目录执行：
+**首次安装：**
+
+1. 在运行 Antigravity 的那台电脑上操作；Windows 端的 Receiver 和 Indicator 需要已经启动。
+2. 在下载好的 **AgentBeacon 文件夹打开终端**，该文件夹里应能看到 `README.md` 和 `plugins`。以下命令输入到终端，**不是输入到 `agy` 聊天框**。先确认 `agy --version` 和 `python3 --version` 能运行，Python 需要 3.10+。
+3. 配置这台电脑的 `~/.agentbeacon.json`：填写 Windows Receiver 的地址和 token。已经给 Codex / Claude Code 配置过的，可继续共用，不必新建或覆盖。第一次配置请照着 [详细安装步骤](docs/adapter-antigravity.md#首次安装) 操作。
+4. 在上述终端粘贴执行：
 
 ```bash
-agy plugin validate --strict ./plugins/antigravity
-agy plugin install ./plugins/antigravity
+agy plugin validate --strict ./plugins/antigravity &&
+agy plugin install ./plugins/antigravity &&
+agy plugin list
 ```
 
-共用 `~/.agentbeacon.json` 的 Receiver 地址和 token。安装后重启 `agy`，用 `/hooks` 检查加载情况。
-详细状态映射、代理配置及权限等待限制见 [Antigravity 适配文档](docs/adapter-antigravity.md)。
+5. 列表出现 `agentbeacon-antigravity` 后，退出旧的 Antigravity 会话，在终端执行 `agy` 重新进入。**这时在 `agy` 聊天框输入 `/hooks`**，检查 `agentbeacon` 是否已加载。再发送一个正常任务，观察蓝灯，任务完成后应变绿。
+
+**以后更新：**
+
+退出旧的 `agy` 会话，在同一个 AgentBeacon 文件夹的终端执行以下命令。
+**仅 `git pull` 不等于更新已安装插件**，还要重新安装；下面先验证新文件，再卸载旧插件并安装新插件：
+
+```bash
+git pull --ff-only &&
+agy plugin validate --strict ./plugins/antigravity &&
+agy plugin uninstall agentbeacon-antigravity &&
+agy plugin install ./plugins/antigravity &&
+agy plugin list
+```
+
+成功后重新启动 `agy`，再用 `/hooks` 检查。`~/.agentbeacon.json` 会保留，Windows 端无需重新安装。
+如果提示插件尚未安装，用上面的「首次安装」命令即可；其它报错先按 [常见问题](docs/adapter-antigravity.md#常见问题) 处理。
+
+黄灯支持 `ask_question` 等待回答；普通权限审批暂不能可靠识别。
+状态映射、代理配置及能力限制见 [Antigravity 适配文档](docs/adapter-antigravity.md)。
 
 #### 方式 4：任意自定义 Agent / 脚本（1 行 cURL 接入）
 
