@@ -60,18 +60,20 @@ public partial class MainWindow
                 ModuleStack.Children.Remove(row);
                 ModuleStack.Children.Insert(rowIndex, row);
             }
-            row.Margin = new Thickness(0, 0, 0,
+            bool compact = group.Sessions.Count > 1;
+            row.Margin = new Thickness(0, 0, compact ? IndicatorUiConstants.GroupedRowRightInset : 0,
                 rowIndex == groups.Count - 1 ? 0 : IndicatorUiConstants.ModuleGap);
             for (int i = 0; i < group.Sessions.Count; i++)
             {
                 var module = _modules[group.Sessions[i]];
+                module.SetCompactLayout(compact);
                 if (row.Children.IndexOf(module) != i)
                 {
                     DetachModule(module);
                     row.Children.Insert(i, module);
                 }
                 module.Margin = new Thickness(0, 0,
-                    i == group.Sessions.Count - 1 ? 0 : IndicatorUiConstants.ModuleGap, 0);
+                    i == group.Sessions.Count - 1 ? 0 : IndicatorUiConstants.GroupedModuleGap, 0);
             }
         }
         _visibleGroups = groups;
@@ -158,7 +160,7 @@ public partial class MainWindow
         }
         if (_movingPanel)
         {
-            WindowScreenGeometry.Move(this, _originalPanelLocation.X + delta.X, _originalPanelLocation.Y + delta.Y);
+            MovePanelBy(delta);
         }
         else
         {
@@ -223,9 +225,13 @@ public partial class MainWindow
             string? before = otherIds.FirstOrDefault(id => screenPoint.X <
                 _modules[id].PointToScreen(new Point(_modules[id].ActualWidth / 2, 0)).X);
             double x = before is null ? bounds.Right : _modules[before].PointToScreen(new Point()).X;
+            if (before is not null && before != group.Sessions[0])
+                x -= IndicatorUiConstants.GroupedModuleGap * dpi.DpiScaleX / 2;
             int count = otherIds.Length + 1;
-            bool valid = (count * IndicatorUiConstants.ModuleWidth + (count - 1) * IndicatorUiConstants.ModuleGap)
-                * dpi.DpiScaleX <= work.Width - 2 * IndicatorUiConstants.LampRightMargin * dpi.DpiScaleX;
+            double width = count == 1 ? IndicatorUiConstants.ModuleWidth :
+                count * IndicatorUiConstants.GroupedModuleWidth + (count - 1) * IndicatorUiConstants.GroupedModuleGap
+                + IndicatorUiConstants.GroupedRowRightInset;
+            bool valid = (width + 2 * IndicatorUiConstants.LampRightMargin) * dpi.DpiScaleX <= work.Width;
             var markerStart = LayoutRoot.PointFromScreen(new Point(x, bounds.Top));
             return new LampDrop(group.Id, before, null,
                 new Rect(Math.Clamp(markerStart.X - 1.5, 0, Math.Max(0, ActualWidth - 3)),
@@ -271,6 +277,7 @@ public partial class MainWindow
         }
         if (_movingPanel)
         {
+            MovePanelBy(PointToScreen(e.GetPosition(this)) - _dragStart);
             _movingPanel = false;
             CancelLampDrag();
             SavePanelPosition();
@@ -285,6 +292,9 @@ public partial class MainWindow
     {
         if (_dragSessionId is not null && !IsMouseCaptured) CancelLampDrag();
     }
+
+    private void MovePanelBy(Vector delta) => WindowScreenGeometry.Move(this,
+        _originalPanelLocation.X + delta.X, _originalPanelLocation.Y + delta.Y);
 
     private void ApplyLampDrop(string id, LampDrop? drop)
     {

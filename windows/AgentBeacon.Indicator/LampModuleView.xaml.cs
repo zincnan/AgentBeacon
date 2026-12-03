@@ -119,6 +119,13 @@ public partial class LampModuleView : UserControl
     /// </summary>
     public bool IsRenaming => LabelEdit.Visibility == Visibility.Visible;
 
+    internal void SetCompactLayout(bool compact)
+    {
+        Width = compact ? IndicatorUiConstants.GroupedModuleWidth : IndicatorUiConstants.ModuleWidth;
+        if (compact) LabelBadge.Padding = new Thickness(5, 0, 5, 0);
+        else LabelBadge.ClearValue(Border.PaddingProperty);
+    }
+
     /// <summary>
     /// Enter in-place rename mode: swap the label TextBlock for an edit
     /// box pre-filled with the current text, selected, keyboard-focused.

@@ -211,6 +211,7 @@ static class Program
             }
 
             Point LampPoint(string id, double x, double y) => Lamp(main, id).PointToScreen(new Point(x, y));
+            double ColumnX(string id) => LampPoint(id, Lamp(main, id).ActualWidth / 2, 0).X;
             if (usePointer)
             {
                 var before = GetForegroundWindow();
@@ -225,18 +226,37 @@ static class Program
                 await DragWithPointer(main, start, start + new Vector(-90, 50), shift: true);
                 var panelAfter = Bounds(main);
                 Require(Math.Abs(panelAfter.X - panelBefore.X + 90) <= 8
-                    && Math.Abs(panelAfter.Y - panelBefore.Y - 50) <= 8, "Shift drag moves the entire panel");
+                    && Math.Abs(panelAfter.Y - panelBefore.Y - 50) <= 8,
+                    $"Shift drag moves the entire panel: before {panelBefore}, after {panelAfter}");
                 Require(GetForegroundWindow() == before, "panel drag must preserve foreground focus");
                 Console.WriteLine("PASS native pointer drag, capture cancellation and Shift drag");
             }
             else Drop(b.SessionId, LampPoint(a.SessionId, 70, 40));
             Require(LampPoint(a.SessionId, 0, 0).Y == LampPoint(b.SessionId, 0, 0).Y, "drop joins target row");
             Require(LampPoint(a.SessionId, 0, 0).X < LampPoint(b.SessionId, 0, 0).X, "drop inserts right of lamp");
+            Require(Math.Abs(ColumnX(b.SessionId) - ColumnX(c.SessionId)) <= 1,
+                "a grouped row and a standalone row share the rightmost lamp center");
+            var leftLamp = Lamp(main, a.SessionId);
+            var rightLamp = Lamp(main, b.SessionId);
+            var leftHousing = (FrameworkElement)leftLamp.FindName("LampHousing");
+            var rightHousing = (FrameworkElement)rightLamp.FindName("LampHousing");
+            var scale = VisualTreeHelper.GetDpi(main).DpiScaleX;
+            double housingGap = (rightHousing.PointToScreen(new Point()).X
+                - leftHousing.PointToScreen(new Point(leftHousing.ActualWidth, 0)).X) / scale;
+            Require(Math.Abs(housingGap - 28) <= 1, $"grouped housing spacing should be 28 DIP, got {housingGap:F1}");
+            Require(leftHousing.ActualWidth == 42 && rightHousing.ActualWidth == 42, "housing stays 42 DIP wide");
+            Invoke(main, "OnModuleRenamed", leftLamp, "一个用来验证省略号的较长灯名");
+            main.UpdateLayout();
+            var badge = (System.Windows.Controls.Border)leftLamp.FindName("LabelBadge");
+            Require(badge.ActualWidth <= 64 && badge.ToolTip is System.Windows.Controls.ToolTip,
+                "long labels fit the compact slot and provide a tooltip");
             Drop(b.SessionId, LampPoint(a.SessionId, 10, 40));
             Require(LampPoint(b.SessionId, 0, 0).X < LampPoint(a.SessionId, 0, 0).X, "reorder within row");
             var gap = LampPoint(a.SessionId, 30, IndicatorUiConstants.ModuleHeight + 5);
             Drop(b.SessionId, gap);
             Require(LampPoint(b.SessionId, 0, 0).Y > LampPoint(a.SessionId, 0, 0).Y, "drop in actual row gap creates a new row");
+            Require(Lamp(main, a.SessionId).ActualWidth == 84 && Lamp(main, b.SessionId).ActualWidth == 84,
+                "splitting restores both standalone widths");
             Drop(b.SessionId, LampPoint(a.SessionId, 70, 40));
             main.OnSnapshotReceived([c, b, a]);
             Require(LampPoint(a.SessionId, 0, 0).Y == LampPoint(b.SessionId, 0, 0).Y, "snapshot retains manual grouping");
@@ -302,6 +322,8 @@ static class Program
             await Task.Delay(450);
             Require(Lamp(main, a.SessionId).AgentLabelText == "主题A", "name restored from combined file");
             Require(LampPoint(a.SessionId, 0, 0).Y == LampPoint(b.SessionId, 0, 0).Y, "group restored from combined file");
+            Require(Math.Abs(ColumnX(b.SessionId) - ColumnX(c.SessionId)) <= 1,
+                "rightmost lamp centers still align after restoring on the other monitor");
             Require(Math.Abs(Bounds(main).Right - saved.Right) <= 4 && Math.Abs(Bounds(main).Top - saved.Top) <= 4,
                 $"panel restores on secondary screen: expected {saved}, actual {Bounds(main)}");
             Console.WriteLine("PASS grouping, ordered cards, overflow, timers and persistence");

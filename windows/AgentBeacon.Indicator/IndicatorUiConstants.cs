@@ -11,10 +11,17 @@ public static class IndicatorUiConstants
     /// <summary>Total width of one Agent lamp module (housing + 3 lights + label).</summary>
     public const double ModuleWidth = 84;
 
+    /// <summary>Module width and horizontal gap for rows containing multiple lamps, in DIPs.</summary>
+    public const double GroupedModuleWidth = 64;
+    public const double GroupedModuleGap = 6;
+
+    /// <summary>Align the rightmost lamp's center with a single-lamp row.</summary>
+    public const double GroupedRowRightInset = (ModuleWidth - GroupedModuleWidth) / 2;
+
     /// <summary>Total height of one Agent lamp module (label + housing + 3 lights).</summary>
     public const double ModuleHeight = 108;
 
-    /// <summary>Vertical gap between adjacent lamp modules.</summary>
+    /// <summary>Vertical gap between lamp rows.</summary>
     public const double ModuleGap = 12;
 
     /// <summary>Right-edge margin (px) between lamp column and primary monitor's working-area right edge.</summary>

@@ -8,7 +8,6 @@
     <UserControl.Resources>
         <Style x:Key="AgentLabelStyle" TargetType="{x:Type Border}">
             <Setter Property="Height" Value="21"/>
-            <Setter Property="MaxWidth" Value="84"/>
             <Setter Property="Padding" Value="8,0"/>
             <Setter Property="Background" Value="#D02B2F33"/>
             <Setter Property="BorderBrush" Value="#553A4148"/>
@@ -44,9 +43,17 @@
     </UserControl.ContextMenu>
 
     <StackPanel Orientation="Vertical" HorizontalAlignment="Center" VerticalAlignment="Top">
-        <Border Style="{StaticResource AgentLabelStyle}"
-                ToolTip="{Binding TooltipText}"
+        <Border x:Name="LabelBadge" Style="{StaticResource AgentLabelStyle}"
+                MaxWidth="{Binding Width}"
                 Margin="0,0,0,2">
+            <Border.ToolTip>
+                <ToolTip DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                    <StackPanel>
+                        <TextBlock Text="{Binding AgentLabelText}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding TooltipText}"/>
+                    </StackPanel>
+                </ToolTip>
+            </Border.ToolTip>
             <Grid>
                 <TextBlock x:Name="AgentLabel"
                            FontSize="10.5"
@@ -73,7 +80,7 @@
             </Grid>
         </Border>
 
-        <Border Width="42"
+        <Border x:Name="LampHousing" Width="42"
                 Background="#E6282C31"
                 BorderBrush="#66454B52"
                 BorderThickness="1"
