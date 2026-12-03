@@ -55,7 +55,9 @@ cp "${WORK}/scripts/windows/使用说明.txt"        "${OUT}/使用说明.txt"
 
 # 5. 可选 zip
 if [[ "${ZIP}" == "1" ]]; then
-    ( cd "$(dirname "${OUT}")" && zip -qr "$(basename "${OUT}").zip" "$(basename "${OUT}")" )
+    ( cd "$(dirname "${OUT}")" && zip -qr "${WORK}/release.zip" "$(basename "${OUT}")" \
+        -x '*/indicator-state.json' '*/indicator-state.json.*.tmp' '*/lamp-labels.json' )
+    mv -f "${WORK}/release.zip" "${OUT}.zip"
     echo "zip       : ${OUT}.zip"
 fi
 

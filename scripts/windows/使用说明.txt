@@ -48,7 +48,21 @@
     其它程序：向 http://<这台机器的IP>:8765/api/v1/status POST 一个 JSON 即可，
     详见仓库内 docs/protocol.md。
 
-四、卸载
+四、移动、分组和升级
+
+    左键拖动单个灯到另一排可合组，拖到排间空白处可拆成一排。
+    按住 Shift 拖动任意灯可移动整个面板。卡片在同排灯的左侧横向排列。
+
+    升级前在托盘选择「停止 Receiver 并退出」，备份本目录的两个文件：
+
+        agentbeacon.json       接收端配置和 token
+        indicator-state.json  灯名、分组顺序和面板位置
+
+    替换程序后，把两个文件放回 install.bat 所在目录，再运行 install.bat。
+    从旧版首次升级时，也把旧 lamp-labels.json 放到这个目录供自动迁移。
+    确认新版已生成 indicator-state.json 后，今后只需要备份上述两个文件。
+
+五、卸载
 
     powershell -ExecutionPolicy Bypass -File uninstall.ps1          # 停止并取消自启
     powershell -ExecutionPolicy Bypass -File uninstall.ps1 -RemoveFiles   # 连本文件夹一起删除

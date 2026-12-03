@@ -82,7 +82,7 @@ AgentBeacon renders an independent, realistic **three-light traffic module** for
   - Borderless, clean aesthetic. Does not clutter your taskbar or Alt-Tab switcher.
   - **Dynamic Auto-Hide**: When all sessions are closed or complete, the indicator window completely vanishes.
 - 🖱️ **Thoughtful Desktop Interactions**:
-  - **Free Dragging**: Left-drag any traffic light module to reposition the entire stack anywhere on your screen.
+  - **Manual grouping**: Drag a lamp into a row or reorder it within that row. Hold Shift and drag a lamp to move the entire panel. Cards line up to the left of their row in lamp order.
   - **Multi-Monitor & Mixed DPI**: Seamlessly handles negative coordinates, stacked screens, and DPI scaling.
   - **Right-Click Rename**: Right-click any module and select "Rename this light" to turn cryptic UUIDs into friendly names.
   - **Auto & Manual Dismissal**: Completed and failed lights automatically extinguish after 20 minutes (configurable), or dismiss instantly via right-click.
@@ -210,6 +210,13 @@ Located in your installation folder (see [agentbeacon.example.json](agentbeacon.
 | `port` | `8765` | Receiver HTTP listening port. |
 | `token` | `""` | Auth token. Empty string = no authentication. When set, requests require `Authorization: Bearer <token>`. |
 | `indicator_lamp_auto_close_minutes` | `20` | Duration (minutes) after which `completed` and `failed` lamps automatically disappear. |
+
+Before upgrading Windows, use the tray menu to stop Receiver and exit. Back up
+`agentbeacon.json` and `indicator-state.json` from the folder containing
+`install.bat`. After replacing the program, restore both files to that folder
+and run `install.bat`. For the first upgrade from an older version, also bring
+over `lamp-labels.json` so the Indicator can migrate your names. Once
+`indicator-state.json` exists, those two files are enough for future upgrades.
 
 ### Agent Client (`~/.agentbeacon.json`)
 

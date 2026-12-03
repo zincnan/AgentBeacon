@@ -12,8 +12,11 @@
         ResizeMode="NoResize"
         SizeToContent="WidthAndHeight"
         Title="AgentBeacon">
+    <Grid x:Name="LayoutRoot">
     <StackPanel x:Name="ModuleStack"
                 Orientation="Vertical"
                 HorizontalAlignment="Right"
                 VerticalAlignment="Top"/>
+    <Canvas x:Name="DropOverlay" IsHitTestVisible="False"/>
+    </Grid>
 </Window>

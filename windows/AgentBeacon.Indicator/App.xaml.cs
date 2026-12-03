@@ -45,10 +45,13 @@ public partial class App : Application
         // Pipe name resolution: --pipe CLI flag > agentbeacon.json (next
         // to the exe or in the working directory) > default. The config
         // file is the same one the Receiver reads.
+        var rootDirectory = IndicatorStateStore.ResolveRoot(AppContext.BaseDirectory, Directory.GetCurrentDirectory());
+        var configCandidate = Path.Combine(rootDirectory, AgentBeaconConfig.FileName);
+        var configFile = File.Exists(configCandidate) ? configCandidate : null;
         var pipeName = ParsePipeArg(e.Args);
         if (string.IsNullOrEmpty(pipeName))
         {
-            var cfgFile = AgentBeaconConfig.Discover();
+            var cfgFile = configFile;
             if (cfgFile is not null
                 && AgentBeaconConfig.TryLoad(cfgFile, out var cfg, out _)
                 && cfg is { PipeSpecified: true })
@@ -60,7 +63,7 @@ public partial class App : Application
         {
             // Same derivation as the Receiver: prefix + port from the
             // shared agentbeacon.json (default 8765).
-            var cfgFileForPort = AgentBeaconConfig.Discover();
+            var cfgFileForPort = configFile;
             int port = 8765;
             if (cfgFileForPort is not null
                 && AgentBeaconConfig.TryLoad(cfgFileForPort, out var cfgPort, out _)
@@ -78,14 +81,15 @@ public partial class App : Application
         // lamp, no "connecting" / "0 session(s)" / "pipe error" text,
         // no empty background).
         var lampAutoCloseMinutes = AgentBeaconConfig.DefaultIndicatorLampAutoCloseMinutes;
-        var cfgFileForAutoClose = AgentBeaconConfig.Discover();
+        var cfgFileForAutoClose = configFile;
         if (cfgFileForAutoClose is not null
             && AgentBeaconConfig.TryLoad(cfgFileForAutoClose, out var cfgAutoClose, out _)
             && cfgAutoClose is not null)
         {
             lampAutoCloseMinutes = cfgAutoClose.IndicatorLampAutoCloseMinutes;
         }
-        _mainWindow = new MainWindow(lampAutoCloseMinutes);
+        _mainWindow = new MainWindow(lampAutoCloseMinutes,
+            new IndicatorStateStore(rootDirectory, AppContext.BaseDirectory, Directory.GetCurrentDirectory()));
         _host = new IndicatorHost(pipeName,
             onSnapshotReceived: _mainWindow.OnSnapshotReceived,
             onCardEvent: _mainWindow.OnCardEvent,

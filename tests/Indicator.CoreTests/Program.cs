@@ -4,7 +4,7 @@ using AgentBeacon.Shared;
 
 namespace AgentBeacon.Indicator.CoreTests;
 
-public static class Program
+public static partial class Program
 {
     private static int _failed;
 
@@ -96,18 +96,13 @@ public static class Program
             ("IndicatorHost_FirstApproval_DispatchesSnapshotBeforeCard",
                                                               IndicatorHost_FirstApproval_DispatchesSnapshotBeforeCard),
 
-            // Round 3 fix — AnchoredCardLayout collision adjustment
-            ("AnchoredCardLayout_Empty_NoCrash",                 AnchoredCardLayout_Empty_NoCrash),
-            ("AnchoredCardLayout_SingleCard_NoOverlap",         AnchoredCardLayout_SingleCard_NoOverlap),
-            ("AnchoredCardLayout_TwoCards_NoOverlap",           AnchoredCardLayout_TwoCards_NoOverlap),
-            ("AnchoredCardLayout_UnequalHeights_NoOverlap",     AnchoredCardLayout_UnequalHeights_NoOverlap),
-            ("AnchoredCardLayout_NaturalTopsOverlap_HidesOlder",AnchoredCardLayout_NaturalTopsOverlap_HidesOlder),
-            ("AnchoredCardLayout_SafeTopSafeBottomClamp",       AnchoredCardLayout_SafeTopSafeBottomClamp),
-            ("AnchoredCardLayout_NoRoom_HidesOlderNotNewer",    AnchoredCardLayout_NoRoom_HidesOlderNotNewer),
-            ("CardAnchor_MultipleMonitorOrigins",               CardAnchor_MultipleMonitorOrigins),
-            ("CardAnchor_LeftEdgeAndRetraction",                CardAnchor_LeftEdgeAndRetraction),
-            ("CardAnchor_DpiScaledDimensions",                  CardAnchor_DpiScaledDimensions),
-            ("CardLayout_OffsetMonitorAndDpi",                  CardLayout_OffsetMonitorAndDpi),
+            (nameof(LampGroupingStableOrder), LampGroupingStableOrder),
+            (nameof(LampGroupingSplitAndRestore), LampGroupingSplitAndRestore),
+            (nameof(GroupedCardsInsertAndCompact), GroupedCardsInsertAndCompact),
+            (nameof(GroupedCardsPreferNewestAndStayOnScreen), GroupedCardsPreferNewestAndStayOnScreen),
+            (nameof(GroupedCardsAvoidOtherRows), GroupedCardsAvoidOtherRows),
+            (nameof(IndicatorStateMigrationAndRoundTrip), IndicatorStateMigrationAndRoundTrip),
+            (nameof(IndicatorStateProtectsUnreadableFile), IndicatorStateProtectsUnreadableFile),
         };
 
         var sw0 = Stopwatch.StartNew();
@@ -1092,117 +1087,6 @@ public static class Program
             $"approval CardEvent.Show AutoHideAfterMs must be 30000; got {delivered.AutoHideAfterMs}");
     }
 
-    // ---- Round 3: AnchoredCardLayout collision adjustment ----
-
-    private static AnchoredCardInput Make(string sid, double centerY, double height)
-        => new() { SessionId = sid, ModuleCenterYScreen = centerY, Height = height };
-
-    private static async Task AnchoredCardLayout_Empty_NoCrash()
-    {
-        var p = AnchoredCardLayout.Compute(
-            Array.Empty<AnchoredCardInput>(),
-            safeTop: 100, safeBottom: 800, gap: 8);
-        Assert(p.Count == 0, "empty input yields empty placements");
-    }
-
-    private static async Task AnchoredCardLayout_SingleCard_NoOverlap()
-    {
-        var p = AnchoredCardLayout.Compute(
-            new[] { Make("a", centerY: 200, height: 100) },
-            safeTop: 100, safeBottom: 800, gap: 8);
-        Assert(p.Count == 1, "length");
-        Assert(p["a"].Visible, "single card fits");
-        // Natural top = centerY - height/2 = 150
-        Assert(p["a"].Top == 150, $"single card top = 150; got {p["a"].Top}");
-    }
-
-    private static async Task AnchoredCardLayout_TwoCards_NoOverlap()
-    {
-        // Both cards same height; their natural tops are far enough apart
-        // that no offset is needed.
-        var p = AnchoredCardLayout.Compute(
-            new[]
-            {
-                Make("upper", centerY: 250, height: 100), // natural top 200
-                Make("lower", centerY: 500, height: 100), // natural top 450
-            },
-            safeTop: 100, safeBottom: 800, gap: 8);
-
-        Assert(p.Count == 2, "length");
-        Assert(p["upper"].Visible && p["lower"].Visible, "both visible");
-        // Upper stays at natural (200), lower stays at natural (450).
-        Assert(p["upper"].Top == 200, $"upper top = 200; got {p["upper"].Top}");
-        Assert(p["lower"].Top == 450, $"lower top = 450; got {p["lower"].Top}");
-
-        // Pairwise invariant: every adjacent fitting pair has at least
-        // `gap` between bottom-of-older and top-of-newer.
-        var olderBottom = p["upper"].Top + 100;
-        Assert(olderBottom + 8 <= p["lower"].Top,
-            $"upper bottom ({olderBottom}) + gap (8) must be <= lower top ({p["lower"].Top})");
-    }
-
-    private static async Task AnchoredCardLayout_UnequalHeights_NoOverlap()
-    {
-        var p = AnchoredCardLayout.Compute(
-            new[]
-            {
-                Make("tall", centerY: 300, height: 200), // natural top 200, bottom 400
-                Make("short", centerY: 450, height: 80), // natural top 410, bottom 490
-            },
-            safeTop: 100, safeBottom: 800, gap: 8);
-
-        Assert(p.Count == 2, "length");
-        Assert(p["tall"].Visible && p["short"].Visible, "both visible");
-
-        // tall's natural top (200) is < short's natural top (410), so
-        // the layout puts tall first, then short. short must be at
-        // >= tall.bottom + gap = 400 + 8 = 408.
-        Assert(p["short"].Top >= 408,
-            $"short top ({p["short"].Top}) must be >= tall bottom + gap (408)");
-
-        // And short must still fit within safeBottom.
-        Assert(p["short"].Top + 80 <= 800,
-            $"short must fit in safe band; bottom = {p["short"].Top + 80}");
-    }
-
-    private static async Task AnchoredCardLayout_NaturalTopsOverlap_HidesOlder()
-    {
-        // Two cards whose natural regions overlap. Round 12+ policy: a
-        // card must sit beside its OWN module — never displaced next to
-        // another lamp. So the overlapping OLDER card is hidden outright
-        // (newer keeps its natural seat); it returns when the newer card
-        // retracts and the layout is re-run.
-        var p = AnchoredCardLayout.Compute(
-            new[]
-            {
-                Make("upper", centerY: 300, height: 200), // natural top 200, bottom 400 (older)
-                Make("lower", centerY: 350, height: 80),  // natural top 310, bottom 390 (newer)
-            },
-            safeTop: 100, safeBottom: 800, gap: 8);
-
-        Assert(p["lower"].Visible, "newer keeps its natural seat");
-        Assert(p["lower"].Top == 310, $"newer keeps natural top 310; got {p["lower"].Top}");
-        Assert(!p["upper"].Visible, "overlapping older card must be hidden");
-    }
-
-    private static async Task AnchoredCardLayout_SafeTopSafeBottomClamp()
-    {
-        // Card with module center above safeTop -> natural top clamps to safeTop.
-        var p1 = AnchoredCardLayout.Compute(
-            new[] { Make("top", centerY: 50, height: 100) },
-            safeTop: 100, safeBottom: 800, gap: 8);
-        Assert(p1["top"].Top == 100, $"top clamp; got {p1["top"].Top}");
-        Assert(p1["top"].Visible, "still fits");
-
-        // Card with module center so low that natural top would push
-        // the card below safeBottom.
-        var p2 = AnchoredCardLayout.Compute(
-            new[] { Make("bottom", centerY: 1000, height: 100) },
-            safeTop: 100, safeBottom: 800, gap: 8);
-        Assert(p2["bottom"].Top == 700, $"bottom clamp; got {p2["bottom"].Top}");
-        Assert(p2["bottom"].Visible, "still fits");
-    }
-
     private static Task LampAutoClose_TerminalBoundary()
     {
         foreach (var status in new[] { IndicatorStatus.Completed, IndicatorStatus.Failed })
@@ -1371,101 +1255,5 @@ public static class Program
             File.Delete(path);
         }
         return Task.CompletedTask;
-    }
-
-    private static Task CardAnchor_MultipleMonitorOrigins()
-    {
-        foreach (var origin in new[] { -1920.0, 0.0, 2560.0 })
-        {
-            var (left, retract) = AnchoredCardLayout.ComputeHorizontalAnchor(
-                origin + 1500, origin + 1584, 300, origin, 12, 16);
-            Assert(left == origin + 1188, "card remains left of its own module on every monitor");
-            Assert(retract == origin + 1600, "retraction seat follows module on every monitor");
-        }
-        return Task.CompletedTask;
-    }
-
-    private static Task CardAnchor_LeftEdgeAndRetraction()
-    {
-        var (left, retract) = AnchoredCardLayout.ComputeHorizontalAnchor(
-            -1900, -1816, 300, -1920, 12, 16);
-        Assert(left == -1920, "insufficient room clamps to left monitor, not primary origin zero");
-        Assert(retract == -1800, "left-edge clamp does not change authoritative retraction seat");
-        var inset = AnchoredCardLayout.ComputeHorizontalAnchor(-1900, -1816, 300, -1872, 12, 16);
-        Assert(inset.Left == -1872, "work area excludes a left-side taskbar");
-        return Task.CompletedTask;
-    }
-
-    private static Task CardAnchor_DpiScaledDimensions()
-    {
-        foreach (var scale in new[] { 1.0, 1.5, 1.75 })
-        {
-            var (left, retract) = AnchoredCardLayout.ComputeHorizontalAnchor(
-                -900, -900 + 84 * scale, 300 * scale, -1920, 12 * scale, 16 * scale);
-            Assert(left == -900 - 312 * scale, "card width and gap scale once, without scaling screen origin");
-            Assert(retract == -900 + 100 * scale, "retraction offset scales with module DPI");
-        }
-        return Task.CompletedTask;
-    }
-
-    private static Task CardLayout_OffsetMonitorAndDpi()
-    {
-        foreach (var scale in new[] { 1.0, 1.5, 1.75 })
-        {
-            const double workTop = 465;
-            const double workBottom = 1545;
-            var inputs = new[]
-            {
-                Make("top", workTop + 5, 100 * scale),
-                Make("middle", workTop + 300 * scale, 100 * scale),
-                Make("bottom", workBottom - 5, 100 * scale),
-            };
-            var placements = AnchoredCardLayout.Compute(inputs,
-                workTop + 64 * scale, workBottom, 12 * scale);
-            Assert(placements.Values.All(p => p.Visible), "three cards fit in offset monitor");
-            Assert(placements["top"].Top == workTop + 64 * scale, "top clamp uses target monitor and DPI margin");
-            Assert(placements["middle"].Top == workTop + 250 * scale, "middle follows module screen Y");
-            Assert(placements["bottom"].Top == workBottom - 100 * scale, "bottom clamp uses target work area");
-
-            var overlap = AnchoredCardLayout.Compute(new[]
-            {
-                Make("older", workTop + 180 * scale, 100 * scale),
-                Make("newer", workTop + 250 * scale, 100 * scale),
-            }, workTop + 64 * scale, workBottom, 12 * scale);
-            Assert(!overlap["older"].Visible && overlap["newer"].Visible,
-                "newest-wins collision handling survives offset and DPI conversion");
-        }
-        return Task.CompletedTask;
-    }
-
-    private static async Task AnchoredCardLayout_NoRoom_HidesOlderNotNewer()
-    {
-        // Two cards whose combined heights + gap exceed the safe band
-    // when stacked. With newer-wins, the OLDER card (whose natural
-    // top is highest) gets pushed above safeTop and is hidden; the
-    // NEWER card stays at its natural position and is visible.
-        const double safeTop = 100;
-        const double safeBottom = 400;
-        const double gap = 10;
-        var p = AnchoredCardLayout.Compute(
-            new[]
-            {
-                // older (inserted first): natural top 110, height 200.
-                // newest (inserted last): natural top 250, height 200.
-                Make("older", centerY: 210, height: 200),
-                Make("newer", centerY: 350, height: 200),
-            },
-            safeTop: safeTop, safeBottom: safeBottom, gap: gap);
-
-        Assert(p.Count == 2, "length");
-        // newer (lower naturalTop = bottom of screen) wins and stays.
-        Assert(p["newer"].Visible, "newer card must be visible");
-        // newer sits at its clamped natural: natural = 250, 250+200=450 > safeBottom 400
-        // -> clamped to safeBottom - height = 200. newest card has no constraint above
-        // (no anyPlaced yet), so top = 200.
-        Assert(p["newer"].Top == 200, $"newer top clamped to 200; got {p["newer"].Top}");
-        // older is processed next; maxTop = newer.top - gap - height = 200 - 10 - 200 = -10.
-        // top = min(natural=110, maxTop=-10) = -10. -10 < safeTop 100 -> HIDDEN.
-        Assert(!p["older"].Visible, "older card must be hidden when no room");
     }
 }

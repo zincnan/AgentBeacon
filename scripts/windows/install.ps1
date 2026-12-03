@@ -56,7 +56,7 @@ function Stop-AgentBeaconProcess {
 
 # 1. 复制源码到本地目录（Windows .NET SDK 不应在 \\wsl.localhost UNC 路径上构建）
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-robocopy $Repo $InstallDir /E /XD .git bin obj .vs /XF agentbeacon.json /R:1 /W:1 /NFL /NDL /NJH | Out-Null
+robocopy $Repo $InstallDir /E /XD .git bin obj .vs /XF agentbeacon.json indicator-state.json lamp-labels.json /R:1 /W:1 /NFL /NDL /NJH | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed (exit $LASTEXITCODE)" }
 
 # 2. 构建 Receiver + Launcher + Indicator

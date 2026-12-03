@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
@@ -11,17 +10,6 @@ namespace AgentBeacon.Indicator;
 
 public partial class MainWindow : Window
 {
-    /// <summary>
-    /// Ordered list of currently-known sessions, in stable display order
-    /// (by UpdatedAt then SessionId). Each entry maps to one
-    /// <see cref="LampModuleView"/> in <see cref="ModuleStack"/>.
-    /// </summary>
-    private readonly ObservableCollection<SessionViewModel> _sessions = new();
-
-    /// <summary>
-    /// LampModuleView per session_id. Maintained in parallel with
-    /// <see cref="_sessions"/>; rebuilt on each snapshot.
-    /// </summary>
     private readonly Dictionary<string, LampModuleView> _modules = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -37,13 +25,10 @@ public partial class MainWindow : Window
     /// previous timer is cancelled and replaced on each new Show.
     /// </summary>
     private readonly Dictionary<string, DispatcherTimer> _cardTimers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _cardDeadlines = new(StringComparer.Ordinal);
 
-    /// <summary>
-    /// Per-session physical screen-Y of the LampModule's vertical center, cached
-    /// each time the layout is rebuilt so the per-card anchored layout
-    /// helper does not have to walk the visual tree. Keyed by session_id.
-    /// </summary>
-    private readonly Dictionary<string, double> _moduleCenterYScreen = new(StringComparer.Ordinal);
+    private bool HasTimeLeft(string id, long now) =>
+        _cardDeadlines.TryGetValue(id, out var deadline) && now < deadline;
 
     /// <summary>
     /// Right-click dismissal watermarks: session_id → the updated_at of
@@ -56,29 +41,22 @@ public partial class MainWindow : Window
     /// <summary>Last updated_at per session, refreshed on every snapshot.</summary>
     private readonly Dictionary<string, DateTimeOffset> _sessionUpdatedAt = new(StringComparer.Ordinal);
 
-    /// <summary>
-    /// User-renamed lamp labels: session_id → display label. Persisted to
-    /// lamp-labels.json next to agentbeacon.json so a restart keeps the
-    /// names while the session is still alive. New session ids (a fresh
-    /// codex/claude session) start from the default agent name — the
-    /// rename is per session, by design.
-    /// </summary>
-    private readonly Dictionary<string, string> _customLabels = new(StringComparer.Ordinal);
-
-    /// <summary>
-    /// True once the user has dragged the indicator column somewhere:
-    /// stops the automatic snap-back to the right edge. Resets when the
-    /// process exits (position is not persisted to disk).
-    /// </summary>
+    private readonly Dictionary<string, string> _customLabels;
     private bool _userMoved;
 
     private readonly DispatcherTimer _tickTimer;
     private readonly LampAutoCloseTracker _lampAutoClose;
     private bool _layoutRefreshQueued;
 
-    public MainWindow(int lampAutoCloseMinutes = AgentBeaconConfig.DefaultIndicatorLampAutoCloseMinutes)
+    public MainWindow(int lampAutoCloseMinutes = AgentBeaconConfig.DefaultIndicatorLampAutoCloseMinutes,
+        IndicatorStateStore? stateStore = null)
     {
         InitializeComponent();
+        _stateStore = stateStore;
+        _state = stateStore?.Load() ?? new IndicatorState();
+        _groups = new LampGroupLayout(_state);
+        _customLabels = _state.Labels;
+        _userMoved = _state.Panel is not null;
         _lampAutoClose = new LampAutoCloseTracker(TimeSpan.FromMinutes(lampAutoCloseMinutes));
 
         SourceInitialized += (_, _) => NoActivateHelper.EnsureNoActivate(this);
@@ -90,7 +68,16 @@ public partial class MainWindow : Window
             {
                 // Keep the right edge where the user dragged it while
                 // SizeToContent grows/shrinks the window.
-                this.Left += e.PreviousSize.Width - e.NewSize.Width;
+                if (_positionRestored && IsVisible && !_movingPanel && !e.PreviousSize.IsEmpty)
+                {
+                    var bounds = WindowScreenGeometry.GetBounds(this);
+                    var dpi = VisualTreeHelper.GetDpi(this);
+                    var work = WindowScreenGeometry.GetWorkArea(this);
+                    var left = bounds.Left + (e.PreviousSize.Width - e.NewSize.Width) * dpi.DpiScaleX;
+                    double width = e.NewSize.Width * dpi.DpiScaleX;
+                    if (width <= work.Width) left = Math.Clamp(left, work.Left, work.Right - width);
+                    WindowScreenGeometry.Move(this, left, bounds.Top);
+                }
             }
             else
             {
@@ -116,7 +103,10 @@ public partial class MainWindow : Window
         };
         _tickTimer.Start();
 
-        LoadCustomLabels();
+        PreviewMouseMove += OnLampDragMove;
+        PreviewMouseLeftButtonUp += OnLampDragUp;
+        AddHandler(Mouse.LostMouseCaptureEvent, new MouseEventHandler(OnLampCaptureLost), handledEventsToo: true);
+        Closed += (_, _) => { _tickTimer.Stop(); TeardownAll(); };
     }
 
     private IndicatorHost? _host;
@@ -167,9 +157,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Rebuild the LampModule stack and re-cache the module-center-Y for
-    /// each visible session. Cards currently up are repositioned after
-    /// collision adjustment via <see cref="ReanchorAllCards"/>.
+    /// Apply current sessions and finish measuring the lamp rows before delivering card events.
     /// </summary>
     private void RebuildModules(IReadOnlyList<SessionViewModel> sessions)
     {
@@ -183,9 +171,9 @@ public partial class MainWindow : Window
         }
         foreach (var id in removedIds)
         {
-            if (_modules.TryGetValue(id, out var m)) ModuleStack.Children.Remove(m);
+            if (_dragSessionId == id) CancelLampDrag();
+            if (_modules.TryGetValue(id, out var m)) DetachModule(m);
             _modules.Remove(id);
-            _moduleCenterYScreen.Remove(id);
             _sessionUpdatedAt.Remove(id);
             _dismissedAt.Remove(id);
             _lampAutoClose.Remove(id);
@@ -209,13 +197,11 @@ public partial class MainWindow : Window
             shown.Add(s);
         }
 
-        // Step 3: update or insert modules in snapshot order. The
-        // bottom margin on every module except the last supplies the
-        // ModuleGap vertical spacing.
+        // Update the live controls before arranging them in the saved rows.
         var now = DateTimeOffset.UtcNow;
-        for (int i = 0; i < shown.Count; i++)
+        if (_groups.EnsureSessions(sessions.Select(s => s.SessionId))) SaveUserState();
+        foreach (var s in shown)
         {
-            var s = shown[i];
             // Custom label wins when the user renamed this session; the
             // tooltip (driven by the VM) keeps the true agent/session/host.
             var displayLabel = _customLabels.TryGetValue(s.SessionId, out var custom)
@@ -236,8 +222,8 @@ public partial class MainWindow : Window
                 module.Renamed += OnModuleRenamed;
                 module.RenameRequested += OnModuleRenameRequested;
                 module.MouseLeftButtonDown += Module_MouseLeftButtonDown;
-                ModuleStack.Children.Insert(i, module);
                 _modules[s.SessionId] = module;
+                module.ToolTip = "拖动此灯以分组、排序；Shift + 拖动移动整个面板";
             }
             else
             {
@@ -250,18 +236,11 @@ public partial class MainWindow : Window
                 // Status transitions to a non-running state blink the
                 // newly-lit light (LampModuleView.ApplyStatus).
                 module.ApplyStatus(s.Status);
-                int currentIdx = ModuleStack.Children.IndexOf(module);
-                if (currentIdx != i && currentIdx >= 0)
-                {
-                    ModuleStack.Children.RemoveAt(currentIdx);
-                    ModuleStack.Children.Insert(i, module);
-                }
             }
-
-            module.Margin = new Thickness(0, 0, 0,
-                i == shown.Count - 1 ? 0 : IndicatorUiConstants.ModuleGap);
             _lampAutoClose.Observe(s.SessionId, s.Status, now);
         }
+
+        RenderGroupRows();
 
         if (_modules.Count == 0)
         {
@@ -272,26 +251,9 @@ public partial class MainWindow : Window
             ShowNoActivate();
         }
 
-        // Step 3: cache module center Y (screen coords) for every live
-        // module, using physical screen pixels even on mixed-DPI displays.
         UpdateLayout();
-        ModuleStack.UpdateLayout();
-        UpdateModuleCenterYCaches();
-
-        // Step 4: reposition / hide cards via the AnchoredCardLayout
-        // helper so they no longer collide.
+        RestorePanelPosition();
         ReanchorAllCards();
-    }
-
-    private void UpdateModuleCenterYCaches()
-    {
-        _moduleCenterYScreen.Clear();
-        foreach (var kv in _modules)
-        {
-            var module = kv.Value;
-            _moduleCenterYScreen[kv.Key] =
-                module.PointToScreen(new Point(0, module.ActualHeight / 2.0)).Y;
-        }
     }
 
     /// <summary>
@@ -316,41 +278,17 @@ public partial class MainWindow : Window
             ? updatedAt
             : DateTimeOffset.UtcNow;
         ForceRetractCard(sessionId, immediate: true);
-        ModuleStack.Children.Remove(module);
+        if (_dragSessionId == sessionId) CancelLampDrag();
+        DetachModule(module);
         _modules.Remove(sessionId);
-        _moduleCenterYScreen.Remove(sessionId);
         _lampAutoClose.Remove(sessionId);
-        for (int i = 0; i < ModuleStack.Children.Count; i++)
-        {
-            if (ModuleStack.Children[i] is LampModuleView remaining)
-                remaining.Margin = new Thickness(0, 0, 0,
-                    i == ModuleStack.Children.Count - 1 ? 0 : IndicatorUiConstants.ModuleGap);
-        }
+        RenderGroupRows();
         if (_modules.Count == 0 && IsVisible) Hide();
         QueueLayoutRefresh();
     }
 
-    /// <summary>
-    /// Drag any lamp module to move the whole indicator column. The
-    /// window stops auto-snapping to the right edge afterwards and the
-    /// cards follow (LocationChanged → QueueLayoutRefresh).
-    /// </summary>
     private void Module_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ButtonState != MouseButtonState.Pressed)
-        {
-            return;
-        }
-        try
-        {
-            _userMoved = true;
-            DragMove();
-        }
-        catch (InvalidOperationException)
-        {
-            // DragMove without a pressed button — ignore.
-        }
-    }
+        => BeginLampDrag(sender, e);
 
     public void OnCardEvent(CardEvent ev)
     {
@@ -374,109 +312,48 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// Show (or replace) the card for this session. Always ONE card per
-    /// session. The card slides out from the retracted seat (just past
-    /// the lamp module's right edge) to its anchor left of the module.
-    ///
-    /// If a card for this session is already up (Showing / Visible /
-    /// Retracting), we re-anchor it with the new content and re-arm the
-    /// stay timer. Showing-during-Retracting is handled by detaching the
-    /// in-flight retract animation before starting the new slide-out.
-    /// </summary>
     private void ShowCard(CardEvent ev)
     {
-        var stayMs = ev.AutoHideAfterMs;
-        if (stayMs is null)
+        var id = ev.Session.SessionId;
+        if (ev.AutoHideAfterMs is not int stayMs)
         {
-            // No card for this status (e.g. running). If a card is up,
-            // retract it immediately.
-            ForceRetractCard(ev.Session.SessionId, immediate: false);
+            ForceRetractCard(id, immediate: false);
             return;
         }
+        if (!_modules.ContainsKey(id)) return;
 
-        if (!_modules.ContainsKey(ev.Session.SessionId)) return;
-
-        // A card Show is the moment users notice the lamp + card pair.
-        // Re-promote the lamp window alongside the card without activation
-        // so both surfaces stay in the topmost band.
         NoActivateHelper.EnsureNoActivate(this);
-
-        if (_cards.TryGetValue(ev.Session.SessionId, out var existing))
+        if (!_cards.TryGetValue(id, out var card))
         {
-            // Same session, second Show within the stay window (or
-            // during retract). Refresh content, re-anchor, re-arm.
-            existing.UpdateFrom(ev.Session);
-            existing.UpdateLayout();
-            existing.RetractCompleted -= OnCardRetractCompleted; // avoid double-subscribe
-            existing.CloseRequested -= OnCardCloseRequested;     // 同理防重复订阅
-            existing.CloseRequested += OnCardCloseRequested;
-            existing.RetractCompleted += OnCardRetractCompleted;
-            _cardShowOrdinal[ev.Session.SessionId] = ++_nextCardShowOrdinal;
-            ReplaceCardTimer(ev.Session.SessionId, stayMs);
-            // Re-anchor with the latest layout (module order may have
-            // shifted).
-            ReanchorAllCards(reshowSessionId: ev.Session.SessionId);
-            return;
+            card = new CardWindow();
+            card.RetractCompleted += OnCardRetractCompleted;
+            card.CloseRequested += OnCardCloseRequested;
+            card.SizeChanged += (_, _) => QueueLayoutRefresh();
+            _cards.Add(id, card);
         }
-
-        // First-time Show for this session.
-        var card = new CardWindow();
-        card.WindowStartupLocation = WindowStartupLocation.Manual;
         card.UpdateFrom(ev.Session);
-        card.RetractCompleted += OnCardRetractCompleted;
-        card.CloseRequested += OnCardCloseRequested;
-        _cards[ev.Session.SessionId] = card;
-        _cardShowOrdinal[ev.Session.SessionId] = ++_nextCardShowOrdinal;
-
-        // Measure invisibly on the lamp's monitor so its initial DPI is correct.
-        card.MeasureOnScreen(WindowScreenGeometry.GetWorkArea(this));
-        card.DpiChanged += (_, _) => QueueLayoutRefresh();
-        card.SizeChanged += (_, _) => QueueLayoutRefresh();
-
-        // Re-anchor all cards (handles new + existing collision).
-        ReanchorAllCards(reshowSessionId: ev.Session.SessionId);
-
-        // Arm the stay timer.
-        ReplaceCardTimer(ev.Session.SessionId, stayMs);
+        if (card.Phase == CardWindow.CardPhase.Retracting || !card.IsVisible)
+            card.Park();
+        _cardShowOrdinal[id] = ++_nextCardShowOrdinal;
+        _pendingShows.Add(id);
+        ReplaceCardTimer(id, stayMs);
+        ReanchorAllCards(force: true);
     }
 
     private void UpdateCard(CardEvent ev)
     {
-        if (_cards.TryGetValue(ev.Session.SessionId, out var existing))
-        {
-            existing.UpdateFrom(ev.Session);
-            // Content height may have changed; re-anchor via the layout
-            // helper (which respects the new measured height).
-            existing.UpdateLayout();
-            ReanchorAllCards();
-        }
+        if (!_cards.TryGetValue(ev.Session.SessionId, out var card)) return;
+        card.UpdateFrom(ev.Session);
+        ReanchorAllCards();
     }
 
-    /// <summary>
-    /// Force-retract any visible card for this session. Safe to call
-    /// when no card is present.
-    /// </summary>
-    /// <param name="immediate">
-    /// True to skip the slide-back animation (used for authoritative
-    /// snapshot removals — module is gone, no anchor target).
-    /// </param>
     private void ForceRetractCard(string sessionId, bool immediate)
     {
         CancelCardTimer(sessionId);
-        if (_cards.TryGetValue(sessionId, out var card))
-        {
-            if (immediate || !card.IsVisible)
-            {
-                card.RetractImmediate();
-                // RetractImmediate fires RetractCompleted -> cleanup.
-            }
-            else
-            {
-                card.SlideBackToRightOfModule();
-                // Cleanup happens via RetractCompleted.
-            }
-        }
+        _pendingShows.Remove(sessionId);
+        if (!_cards.TryGetValue(sessionId, out var card)) return;
+        if (immediate || !card.IsVisible) card.RetractImmediate();
+        else card.SlideBackToRightOfModule();
     }
 
     /// <summary>
@@ -493,7 +370,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// 重命名提交（label 为空字符串 = 恢复默认 agent 名）。更新内存映射、
-    /// 立即刷新标签文本并持久化到 lamp-labels.json。
+    /// 立即刷新标签文本并持久化到 indicator-state.json。
     /// </summary>
     private void OnModuleRenamed(object? sender, string label)
     {
@@ -512,220 +389,50 @@ public partial class MainWindow : Window
             _customLabels[sessionId] = label;
             module.AgentLabelText = label;
         }
-        SaveCustomLabels();
+        SaveUserState();
     }
 
-    private static string LabelsPath =>
-        Path.Combine(Directory.GetCurrentDirectory(), "lamp-labels.json");
-
-    private void LoadCustomLabels()
-    {
-        try
-        {
-            if (!File.Exists(LabelsPath)) return;
-            var doc = System.Text.Json.JsonSerializer.Deserialize<
-                Dictionary<string, string>>(File.ReadAllText(LabelsPath));
-            if (doc is null) return;
-            foreach (var kv in doc)
-            {
-                if (!string.IsNullOrWhiteSpace(kv.Key)
-                    && !string.IsNullOrWhiteSpace(kv.Value))
-                {
-                    _customLabels[kv.Key] = kv.Value;
-                }
-            }
-        }
-        catch (Exception ex)  // best-effort: labels are cosmetic
-        {
-            System.Diagnostics.Debug.WriteLine(
-                $"[AgentBeacon] load lamp labels failed: {ex.Message}");
-        }
-    }
-
-    private void SaveCustomLabels()
-    {
-        try
-        {
-            var options = new System.Text.Json.JsonSerializerOptions
-            {
-                WriteIndented = true,
-                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            };
-            File.WriteAllText(LabelsPath,
-                System.Text.Json.JsonSerializer.Serialize(_customLabels, options));
-        }
-        catch (Exception ex)  // best-effort: labels are cosmetic
-        {
-            System.Diagnostics.Debug.WriteLine(
-                $"[AgentBeacon] save lamp labels failed: {ex.Message}");
-        }
-    }
-
-    /// <summary>
-    /// Instance-safe cleanup handler subscribed per-card. The card's
-    /// RetractCompleted event arrives after slide-back finishes OR
-    /// after RetractImmediate. We only remove the card from _cards if
-    /// it still equals the instance we are tracking (a stale event from
-    /// a replaced card must not evict a fresh replacement).
-    /// </summary>
-    /// <summary>
-    /// 用户点击卡片右上角 ✕：取消停留计时器并走正常收回动画（与自然到期
-    /// 同一路径）。instance-safe：按引用找到该卡当前登记的 session。
-    /// </summary>
     private void OnCardCloseRequested(object? sender, EventArgs e)
     {
-        if (sender is not CardWindow card) return;
-        string? trackedSessionId = null;
-        foreach (var kv in _cards)
-        {
-            if (ReferenceEquals(kv.Value, card))
-            {
-                trackedSessionId = kv.Key;
-                break;
-            }
-        }
-        if (trackedSessionId is null) return;
-        CancelCardTimer(trackedSessionId);
-        card.SlideBackToRightOfModule(); // RetractCompleted → OnCardRetractCompleted 清理
+        if (sender is CardWindow card && _cards.TryGetValue(card.SessionId, out var tracked)
+            && ReferenceEquals(card, tracked))
+            ForceRetractCard(card.SessionId, immediate: false);
     }
 
     private void OnCardRetractCompleted(object? sender, EventArgs e)
     {
-        if (sender is not CardWindow card) return;
-        // Find the session id we currently track this card under.
-        string? trackedSessionId = null;
-        foreach (var kv in _cards)
-        {
-            if (ReferenceEquals(kv.Value, card))
-            {
-                trackedSessionId = kv.Key;
-                break;
-            }
-        }
-        if (trackedSessionId is null) return;
-        _cards.Remove(trackedSessionId);
-        _cardShowOrdinal.Remove(trackedSessionId);
-        // A card just freed its seat (natural expiry, ✕, or
-        // overflow-hidden): give overflowed cards a chance to appear.
-        ReanchorAllCards();
+        if (sender is not CardWindow card || !_cards.TryGetValue(card.SessionId, out var tracked)
+            || !ReferenceEquals(card, tracked)) return;
+        _cards.Remove(card.SessionId);
+        _cardShowOrdinal.Remove(card.SessionId);
+        _pendingShows.Remove(card.SessionId);
+        card.Close();
+        QueueLayoutRefresh();
     }
 
-    /// <summary>
-    /// Tear down every LampModule and force-retract every CardWindow.
-    /// Used on empty snapshot.
-    /// </summary>
     private void TeardownAll()
     {
-        foreach (var kv in _cards.ToArray())
-        {
-            CancelCardTimer(kv.Key);
-            kv.Value.RetractImmediate();
-        }
-        _cards.Clear();
-        _cardShowOrdinal.Clear();
-        _cardTimers.Clear();
+        CancelLampDrag();
+        ++_cardLayoutVersion;
+        foreach (var id in _cards.Keys.ToArray()) ForceRetractCard(id, immediate: true);
+        _cardPlacements.Clear();
         _modules.Clear();
-        _moduleCenterYScreen.Clear();
         _sessionUpdatedAt.Clear();
         _dismissedAt.Clear();
         _lampAutoClose.Clear();
         ModuleStack.Children.Clear();
-    }
-
-    /// <summary>
-    /// Walk every visible card, compute its anchored Y via
-    /// <see cref="AnchoredCardLayout"/>, then apply the result:
-    ///   - Visible cards get TargetLeft / TargetTop updated and slide to
-    ///     the new anchor (if not already sliding).
-    ///   - Hidden cards (overflow) are retracted immediately.
-    /// </summary>
-    private void ReanchorAllCards(string? reshowSessionId = null)
-    {
-        if (_cards.Count == 0) return;
-
-        var work = WindowScreenGeometry.GetWorkArea(this);
-        var dpi = VisualTreeHelper.GetDpi(this);
-        var safeTop = work.Top + IndicatorUiConstants.LampTopSafeMargin * dpi.DpiScaleY;
-        var safeBottom = work.Bottom;
-        UpdateModuleCenterYCaches();
-
-        var cardsSnapshot = _cards
-            .OrderBy(kv => _cardShowOrdinal.TryGetValue(kv.Key, out var ordinal) ? ordinal : 0)
-            .ToArray();
-
-        var inputs = new List<AnchoredCardInput>(cardsSnapshot.Length);
-        foreach (var kv in cardsSnapshot)
-        {
-            if (!_moduleCenterYScreen.TryGetValue(kv.Key, out var centerY)) continue;
-            inputs.Add(new AnchoredCardInput
-            {
-                SessionId = kv.Key,
-                ModuleCenterYScreen = centerY,
-                Height = kv.Value.ActualHeight * dpi.DpiScaleY,
-            });
-        }
-
-        var placements = AnchoredCardLayout.Compute(
-            inputs, safeTop, safeBottom, gap: IndicatorUiConstants.CardVerticalGap * dpi.DpiScaleY);
-
-        foreach (var kv in cardsSnapshot)
-        {
-            if (!placements.TryGetValue(kv.Key, out var placement)) continue;
-            var card = kv.Value;
-            if (!placement.Visible)
-            {
-                // No room next to its own module without overlapping a
-                // neighbouring card: hide (retract) only if it is on
-                // screen; an already-hidden card just stays parked and
-                // will be shown by a later pass once room frees up.
-                if (card.IsVisible)
-                {
-                    ForceRetractCard(kv.Key, immediate: false);
-                }
-                continue;
-            }
-            AnchorCardOnModule(card, placement.Top, work, dpi, reshowSessionId == kv.Key);
-        }
-    }
-
-    /// <summary>
-    /// Position a CardWindow so it sits at <paramref name="targetTop"/>
-    /// (already collision-adjusted) and CardToModuleGap px to the left of
-    /// its LampModule. All geometry passed to CardWindow is in physical
-    /// screen pixels; WPF DIPs are converted using the lamp monitor's DPI.
-    /// </summary>
-    private void AnchorCardOnModule(CardWindow card, double targetTop, Rect work,
-        DpiScale dpi, bool restartShow)
-    {
-        var sessionId = card.SessionId;
-        if (!_moduleCenterYScreen.TryGetValue(sessionId, out _))
-        {
-            return;
-        }
-        LampModuleView module = _modules[sessionId];
-        var moduleLeft = module.PointToScreen(new Point(0, 0)).X;
-        var moduleRight = module.PointToScreen(new Point(module.ActualWidth, 0)).X;
-        var (targetLeft, retractLeft) = AnchoredCardLayout.ComputeHorizontalAnchor(
-            moduleLeft, moduleRight, card.ActualWidth * dpi.DpiScaleX,
-            work.Left, IndicatorUiConstants.CardToModuleGap * dpi.DpiScaleX,
-            retractOffset: 16 * dpi.DpiScaleX);
-
-        if (restartShow)
-            card.RestartShow(targetLeft, targetTop, retractLeft, animate: true);
-        else
-            card.ReanchorTo(targetLeft, targetTop, retractLeft);
+        _rowPanels.Clear();
+        _visibleGroups = Array.Empty<LampGroup>();
     }
 
     private void QueueLayoutRefresh()
     {
-        if (_layoutRefreshQueued) return;
+        if (_layoutRefreshQueued || Dispatcher.HasShutdownStarted) return;
         _layoutRefreshQueued = true;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             _layoutRefreshQueued = false;
             UpdateLayout();
-            ModuleStack.UpdateLayout();
-            UpdateModuleCenterYCaches();
             ReanchorAllCards();
         });
     }
@@ -748,19 +455,16 @@ public partial class MainWindow : Window
             {
                 return;
             }
-            timer.Stop();
-            _cardTimers.Remove(sessionId);
-            if (_cards.TryGetValue(sessionId, out var card))
-            {
-                card.SlideBackToRightOfModule();
-            }
+            ForceRetractCard(sessionId, immediate: false);
         };
         _cardTimers[sessionId] = timer;
+        _cardDeadlines[sessionId] = Environment.TickCount64 + ms;
         timer.Start();
     }
 
     private void CancelCardTimer(string sessionId)
     {
+        _cardDeadlines.Remove(sessionId);
         if (_cardTimers.TryGetValue(sessionId, out var existing))
         {
             existing.Stop();

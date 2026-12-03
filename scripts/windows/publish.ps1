@@ -37,7 +37,7 @@ Write-Host "out : $Out  ($(if ($FrameworkDependent) { 'framework-dependent' } el
 # ref assembly 丢失等问题 —— 先把源码复制到本地临时目录再发布。
 $work = Join-Path ([IO.Path]::GetTempPath()) ("AgentBeacon-publish-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $work -Force | Out-Null
-robocopy $Repo $work /E /XD .git bin obj dist .vs /XF agentbeacon.json /R:1 /W:1 /NFL /NDL /NJH | Out-Null
+robocopy $Repo $work /E /XD .git bin obj dist .vs /XF agentbeacon.json indicator-state.json lamp-labels.json /R:1 /W:1 /NFL /NDL /NJH | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed (exit $LASTEXITCODE)" }
 
 if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }

@@ -11,6 +11,7 @@
         ResizeMode="NoResize"
         SizeToContent="WidthAndHeight"
         Title="AgentBeacon Card">
+    <Grid ClipToBounds="True">
     <Border x:Name="CardBorder" Background="#F2FFFFFF" CornerRadius="8"
             BorderBrush="#FFD5DBE1" BorderThickness="1"
             Width="300">
@@ -52,4 +53,5 @@
             </Grid>
         </Grid>
     </Border>
+    </Grid>
 </Window>

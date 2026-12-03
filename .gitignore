@@ -36,6 +36,7 @@ tests/.tmp/
 docs/diff.diff
 # Local AgentBeacon config (repo ships agentbeacon.example.json)
 agentbeacon.json
+indicator-state.json
 
 # Portable publish output
 dist/

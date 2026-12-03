@@ -60,6 +60,9 @@ public static class IndicatorUiConstants
     /// <summary>Duration of the card slide-back (right) / retract animation.</summary>
     public const int CardSlideBackDurationMs = 200;
 
+    /// <summary>Time for existing cards to make room before the new card slides into its slot.</summary>
+    public const int CardReflowDurationMs = 140;
+
     // --- Lamp blink (status-change attention flash) ---
 
     /// <summary>
