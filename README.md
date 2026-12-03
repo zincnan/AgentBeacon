@@ -209,6 +209,20 @@ AGENTBEACON_URL=http://127.0.0.1:8765 AGENTBEACON_TOKEN="" bash examples/smoke_c
 | `token` | `""` | 鉴权令牌。留空为免密；设置后请求头需携带 `Authorization: Bearer <token>`。 |
 | `indicator_lamp_auto_close_minutes` | `20` | 绿灯 (completed) 与红灯 (failed) 保持同一状态后**自动熄灭移除**的时长（分钟）。 |
 
+### 从 WSL 一键更新本机 Windows 端
+
+在 AgentBeacon 仓库目录的 WSL 终端执行：
+
+```bash
+bash scripts/update-local-windows.sh
+```
+
+脚本先从当前源码打包，再停止 `D:\Xsoftware\Mytools\agentbeacon-win-x64`
+中的程序，用 `cp` 复制新版，最后启动 Windows 端。安装目录里的
+`agentbeacon.json`、`indicator-state.json` 和旧版 `lamp-labels.json` 会保留。
+如果已经打好包，加 `--no-build` 跳过构建。换过安装目录时，加 `--target /mnt/d/你的安装目录`。
+想先检查路径和已有包里的待复制文件，加 `--dry-run`。
+
 ### Agent 客户端配置 (`~/.agentbeacon.json`)
 
 Agent 端统一读取用户主目录下的配置文件：
